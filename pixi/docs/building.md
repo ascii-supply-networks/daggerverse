@@ -11,22 +11,22 @@ workspace into a [Dagger](https://dagger.io) container with one or more named
 environments installed.
 
 Pixi remains responsible for solving, locking, and installing. The module provides
-the Dagger shape around it: source mounting, cache volumes, environment selection,
-Dagger SDK codegen overlays, and runtime images that keep the installed
+the Dagger shape around it: input selection, cache volumes, environment selection,
+and runtime images that keep the installed
 `.pixi/envs/*` directories but leave the Pixi binary behind.
 
 ??? abstract "The mental model"
 
     ```mermaid
     graph LR
-      P["Pixi<br/><i>source tree</i>"] -->|workspace / get_workspaces| WS["PixiWorkspaceSource<br/><i>one per pixi.lock</i>"]
+      P["Pixi<br/><i>Dagger workspace</i>"] -->|workspace / workspaces| WS["PixiWorkspaceSource<br/><i>one per pixi.lock</i>"]
       P -->|install / run / runtime| Root["Default workspace<br/><i>path = .</i>"]
       WS -->|install_environments| Builder["Builder container<br/><i>Pixi image</i>"]
       Builder -->|runtime_environments| Runtime["Runtime container<br/><i>no Pixi binary</i>"]
     ```
 
-    - **`Pixi`** holds your source tree. Its root functions use the workspace at `.`
-      and accept `path` when your Pixi workspace lives deeper in the tree.
+    - **`Pixi`** reads your Dagger workspace. Its root functions use the Pixi
+      workspace at `.` and accept `path` when it lives deeper in the tree.
     - **`PixiWorkspaceSource`** is one Pixi workspace rooted at a `pixi.lock`. It is
       useful when you want to keep a workspace object around explicitly.
     - **Builder containers** use a Pixi image and can run `pixi install` / `pixi run`.
@@ -46,9 +46,9 @@ Dagger SDK codegen overlays, and runtime images that keep the installed
 === "Python SDK"
 
     ```python
-    from dagger import dag
+    from dagger_clients.pixi import pixi
 
-    ctr = await dag.pixi(source=src).install(environment="default")
+    ctr = pixi(ws).install(environment="default")
     ```
 
 Use `run` for a one-off command in that environment:
@@ -62,7 +62,7 @@ Use `run` for a one-off command in that environment:
 === "Python SDK"
 
     ```python
-    ctr = await dag.pixi(source=src).run(args=["python", "--version"])
+    ctr = pixi(ws).run(args=["python", "--version"])
     ```
 
 ## Lockfile mode
@@ -80,7 +80,7 @@ fail when `pixi.lock` is stale.
 === "Python SDK"
 
     ```python
-    ctr = await dag.pixi(source=src).install(
+    ctr = pixi(ws).install(
         environment="default",
         lockfile_mode="frozen",
     )
@@ -102,7 +102,7 @@ container.
 === "Python SDK"
 
     ```python
-    ctr = await dag.pixi(source=src).install_environments(
+    ctr = pixi(ws).install_environments(
         environments=["default", "docs"],
     )
     ```
@@ -127,7 +127,7 @@ entrypoint into a runtime image, and leaves the Pixi binary behind.
 === "Python SDK"
 
     ```python
-    runtime = await dag.pixi(source=src).runtime_environments(
+    runtime = pixi(ws).runtime_environments(
         environments=["default", "model-downloader"],
         entrypoint_environment="default",
     )
@@ -136,7 +136,7 @@ entrypoint into a runtime image, and leaves the Pixi binary behind.
 For a tighter runtime image, copy only the source paths that target needs:
 
 ```python
-runtime = await dag.pixi(source=src).runtime_environments(
+runtime = pixi(ws).runtime_environments(
     environments=["default", "model-downloader"],
     entrypoint_environment="default",
     runtime_source_paths=[
@@ -150,7 +150,7 @@ runtime = await dag.pixi(source=src).runtime_environments(
 )
 ```
 
-`runtime_source_paths` is source-root-relative and accepts paths or glob patterns.
+`runtime_source_paths` is relative to the Dagger workspace root and accepts paths or glob patterns.
 For a nested Pixi workspace, include the workspace prefix when needed.
 
 ## Choosing images
@@ -187,11 +187,28 @@ The default runtime image is `ubuntu:noble`. Pass `runtime_image` or
 `runtime_base_container` when the final image needs operating-system packages,
 users, certificates, or another base.
 
+## What each workspace loads
+
+Each `PixiWorkspaceSource` is loaded from just the files its installs can read:
+
+- the workspace's own directory, less caches, `.pixi`, virtualenvs, build output
+  and gitignored files;
+- the directories of its local path dependencies (`{ path = "../lib" }` in any
+  `dependencies`, `pypi-dependencies`, feature or target table, and
+  `package.build.source`).
+
+Dagger caches each workspace by those contents, so editing an unrelated part of
+the repository doesn't rerun its installs. When a task reads files from outside
+the workspace, add them with the `include` setting:
+
+```toml
+[modules.pixi.settings]
+include = ["shared/config/*.toml"]
+```
+
 ## Dagger modules as dependencies
 
-If the workspace is itself a Dagger module, the module runs Dagger codegen and
-overlays the generated SDK before installing, so the generated `dagger-io` package
-is present even when `sdk/` is gitignored in CI. Codegen only runs when the
-workspace has a `dagger.json` *and* its Pixi manifest sources `dagger-io` from a
-local `sdk` path (in `pypi-dependencies` or a feature's `pypi-dependencies`).
-A `dagger-io` installed from PyPI skips it. This is on by default.
+Dagger 1.0 modules commit the SDK and clients that `dagger generate` writes
+(`sdk/`, `clients/`), so a Pixi workspace that is itself a Dagger module installs
+them like any other local path dependency. The module no longer runs Dagger
+codegen, and `dagger_codegen` is gone.

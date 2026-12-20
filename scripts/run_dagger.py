@@ -13,8 +13,9 @@ import zipfile
 from pathlib import Path
 from urllib.request import urlopen
 
-DEFAULT_DAGGER_VERSION = "0.21.11"
-RELEASE_BASE_URL = "https://github.com/dagger/dagger/releases/download"
+DEFAULT_DAGGER_VERSION = "1.0.0-beta.33"
+# dl.dagger.io serves every release, including the 1.0 betas GitHub releases do not carry.
+RELEASE_BASE_URL = "https://dl.dagger.io/dagger/releases"
 
 
 def _target() -> tuple[str, str, str]:
@@ -51,8 +52,7 @@ def _download(url: str, destination: Path) -> None:
 
 
 def _checksums(version: str) -> dict[str, str]:
-    raw_version = version if version.startswith("v") else f"v{version}"
-    url = f"{RELEASE_BASE_URL}/{raw_version}/checksums.txt"
+    url = f"{RELEASE_BASE_URL}/{version.removeprefix('v')}/checksums.txt"
     with urlopen(url, timeout=60) as response:
         lines = response.read().decode("utf-8").splitlines()
 
@@ -104,7 +104,7 @@ def _dagger_binary(version: str, cache_dir: Path) -> Path:
     if filename not in checksums:
         raise RuntimeError(f"No checksum entry for {filename}")
 
-    url = f"{RELEASE_BASE_URL}/{raw_version}/{filename}"
+    url = f"{RELEASE_BASE_URL}/{raw_version.removeprefix('v')}/{filename}"
     with tempfile.TemporaryDirectory(prefix="dagger-cli-") as tempdir:
         archive = Path(tempdir) / filename
         _download(url, archive)

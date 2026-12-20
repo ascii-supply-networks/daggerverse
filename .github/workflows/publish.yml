@@ -1,44 +1,15 @@
-name: Publish to Daggerverse
+name: Release
 
 on:
   push:
     tags: ["*/v[0-9]*"]
 
-env:
-  DAGGER_VERSION: "0.21.11"
-  PIXI_VERSION: "latest"
-
+# Dagger 1.0 modules are published by their git tag (`<module>/vX.Y.Z`), which
+# triggers this workflow; `dagger publish` no longer exists. It only turns the
+# module's conventional commits since its previous tag into a GitHub release.
 jobs:
-  publish:
-    name: publish
-    runs-on: ubuntu-latest
-    environment: daggger-publish
-    permissions:
-      contents: read
-    steps:
-      - name: Extract module from tag
-        id: meta
-        run: echo "module=${GITHUB_REF_NAME%%/v*}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: prefix-dev/setup-pixi@ad1da6449d9e506fd127fd67ab2d054a769f6a94 # v0.11.2
-        with:
-          pixi-version: ${{ env.PIXI_VERSION }}
-          frozen: true
-          cache: false
-
-      - name: Publish ${{ steps.meta.outputs.module }}
-        run: pixi run --frozen python scripts/run_dagger.py publish -m "./${MODULE}"
-        env:
-          MODULE: ${{ steps.meta.outputs.module }}
-          DAGGER_CLOUD_TOKEN: ${{ secrets.DAGGER_CLOUD_TOKEN }}
-
   release:
     name: release
-    needs: publish
     runs-on: ubuntu-latest
     permissions:
       contents: write

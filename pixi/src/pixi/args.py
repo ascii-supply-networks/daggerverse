@@ -1,39 +1,31 @@
 from typing import Annotated, TypeAlias
 
-import dagger
-from dagger import DefaultPath, Doc, Ignore
+from dagger import Doc
 
-SourceDir = Annotated[
-    dagger.Directory,
-    Doc("Source directory."),
-    DefaultPath("."),
-    Ignore(
-        [
-            "**/__pycache__",
-            "**/*.pyc",
-            "**/.git",
-            "**/.pixi",
-            "**/.venv",
-            "**/.pytest_cache",
-            "**/.ruff_cache",
-            "**/.mypy_cache",
-            "**/.cache",
-            "**/.direnv",
-            "**/.devenv",
-            "**/node_modules",
-            "**/dist",
-            "**/build",
-            "**/site",
-            "**/public",
-            "**/*.egg-info",
-            "**/sdk",
-        ]
-    ),
+# Never part of a Pixi workspace's input: caches, environments and build output.
+SOURCE_EXCLUDE = [
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/.git",
+    "**/.pixi",
+    "**/.venv",
+    "**/.pytest_cache",
+    "**/.ruff_cache",
+    "**/.mypy_cache",
+    "**/.cache",
+    "**/.direnv",
+    "**/.devenv",
+    "**/node_modules",
+    "**/dist",
+    "**/build",
+    "**/site",
+    "**/public",
+    "**/*.egg-info",
 ]
 
 WorkspacePath: TypeAlias = Annotated[
     str,
-    Doc("Path to the workspace root holding pixi.lock within the source directory."),
+    Doc("Path to the Pixi workspace root (holding pixi.lock), relative to the Dagger workspace root."),
 ]
 
 EnvironmentName: TypeAlias = Annotated[

@@ -2,8 +2,9 @@ import posixpath
 from typing import Annotated
 
 import dagger
-from dagger import Doc, dag, field, function, object_type
+from dagger import Doc, check, field, function, object_type
 from dagger.telemetry import get_tracer
+from dagger_clients.core import CacheVolume, Container, Directory, ReturnType, core
 
 from pixi.args import (
     AutoInstallPixi,
@@ -33,7 +34,6 @@ from pixi.utils import (
     parse_requires_pixi,
     resolve_specifier,
 )
-from pixi.workspace._codegen import dagger_codegen as _run_codegen
 
 DEFAULT_RUNTIME_IMAGE = "ubuntu:noble"
 _RUNTIME_ENTRYPOINT = "/usr/local/bin/pixi-entrypoint"
@@ -41,19 +41,31 @@ _RUNTIME_ENTRYPOINT = "/usr/local/bin/pixi-entrypoint"
 
 @object_type
 class PixiWorkspaceSource:
-    """A Pixi workspace rooted at a pixi.lock."""
+    """A Pixi workspace rooted at a pixi.lock.
+
+    Carries the workspace's files and those of its local path dependencies, at
+    paths relative to the Dagger workspace root, so a nested workspace can still
+    reach a sibling like `../my-dep`. Files nothing in the workspace refers to
+    are left out, so editing them doesn't invalidate its installs.
+
+    Named `PixiWorkspaceSource` (not `PixiWorkspace`) to avoid colliding with
+    the top-level `Pixi` constructor when composed in a parent module.
+    """
 
     source: Annotated[
-        dagger.Directory,
-        Doc("Source tree containing the workspace and any sibling path dependencies."),
+        Directory,
+        Doc("The workspace's files and its local path dependencies, at workspace-root-relative paths."),
     ] = field()
 
     path: Annotated[
         str,
-        Doc("Workspace root path holding pixi.lock. `.` for a root workspace."),
+        Doc("Workspace root path (holding pixi.lock), relative to the Dagger workspace root. `.` for the root."),
     ] = field(default=".")
 
-    def _ws_dir(self) -> dagger.Directory:
+    # Not a `field()`: the volume holding Pixi's cache, from the `Pixi` settings.
+    pixi_cache: CacheVolume | None = None
+
+    def _ws_dir(self) -> Directory:
         return self.source if self.path == "." else self.source.directory(self.path)
 
     async def _manifest_name(self) -> str:
@@ -74,26 +86,20 @@ class PixiWorkspaceSource:
             return image
         return image_ref(pixi_version or await self.pixi_version())
 
-    async def _source_with_codegen(self, dagger_codegen: bool) -> dagger.Directory:
-        if not dagger_codegen:
-            return self.source
-        ws_dir = await _run_codegen(self._ws_dir(), ".")
-        if self.path == ".":
-            return ws_dir
-        return self.source.with_directory(self.path, ws_dir)
+    def _pixi_cache(self) -> CacheVolume:
+        return self.pixi_cache or core().cache_volume("pixi-cache")
 
     async def _install_base(
         self,
         *,
-        base_container: dagger.Container | None,
+        base_container: Container | None,
         pixi_version: str | None,
         image: str | None,
-        dagger_codegen: bool,
         auto_install_pixi: bool,
-    ) -> dagger.Container:
-        source = await self._source_with_codegen(dagger_codegen)
+    ) -> Container:
+        source = self.source
         if base_container is None:
-            ctr = dag.container().from_(await self._resolved_image(pixi_version, image))
+            ctr = core().container().from_(await self._resolved_image(pixi_version, image))
         else:
             ctr = base_container
             if auto_install_pixi and not await self._has_pixi(ctr):
@@ -106,16 +112,16 @@ class PixiWorkspaceSource:
         )
 
     @staticmethod
-    async def _has_pixi(ctr: dagger.Container) -> bool:
+    async def _has_pixi(ctr: Container) -> bool:
         """Check whether pixi is on $PATH in the given container."""
         with get_tracer().start_as_current_span("detect pixi on PATH") as span:
-            exit_code = await ctr.with_exec(["sh", "-c", "command -v pixi"], expect=dagger.ReturnType.ANY).exit_code()
+            exit_code = await ctr.with_exec(["sh", "-c", "command -v pixi"], expect=ReturnType.ANY).exit_code()
             found = exit_code == 0
             span.set_attribute("pixi.found", found)
             return found
 
     @staticmethod
-    async def _has_cache(ctr: dagger.Container, path: str) -> bool:
+    async def _has_cache(ctr: Container, path: str) -> bool:
         """Whether `path` already holds a populated Pixi cache in the container.
 
         A deliberately prepared base may ship a warm cache baked at `PIXI_CACHE_DIR`;
@@ -126,7 +132,7 @@ class PixiWorkspaceSource:
         except dagger.DaggerError:
             return False
 
-    async def _with_cache(self, ctr: dagger.Container) -> dagger.Container:
+    async def _with_cache(self, ctr: Container) -> Container:
         """Point Pixi at the shared cache volume.
 
         Pixi keeps conda packages, repodata, and PyPI downloads under
@@ -136,14 +142,14 @@ class PixiWorkspaceSource:
         cache_dir = await ctr.env_variable("PIXI_CACHE_DIR")
         if cache_dir:
             if not await self._has_cache(ctr, cache_dir):
-                ctr = ctr.with_mounted_cache(cache_dir, dag.cache_volume("pixi-cache"))
+                ctr = ctr.with_mounted_cache(cache_dir, self._pixi_cache())
             return ctr
         return ctr.with_env_variable("PIXI_CACHE_DIR", _PIXI_CACHE_DIR).with_mounted_cache(
-            _PIXI_CACHE_DIR, dag.cache_volume("pixi-cache")
+            _PIXI_CACHE_DIR, self._pixi_cache()
         )
 
     @staticmethod
-    async def _prune_cache(ctr: dagger.Container, max_cache_size: int) -> dagger.Container:
+    async def _prune_cache(ctr: Container, max_cache_size: int) -> Container:
         script = build_cache_prune_script("${PIXI_CACHE_DIR}", max_cache_size)
         with get_tracer().start_as_current_span("prune pixi cache") as span:
             span.set_attribute("pixi.cache_max_size_gib", max_cache_size)
@@ -164,7 +170,7 @@ class PixiWorkspaceSource:
     @function
     async def with_pixi(
         self,
-        container: Annotated[dagger.Container, Doc("Container to install the Pixi binary into.")],
+        container: Annotated[Container, Doc("Container to install the Pixi binary into.")],
         pixi_version: Annotated[
             str | None,
             Doc("Pixi version to install. Defaults to the version detected from the workspace."),
@@ -173,7 +179,7 @@ class PixiWorkspaceSource:
             str | None,
             Doc("Full Pixi image reference to copy the binary from. Overrides `pixi_version`."),
         ] = None,
-    ) -> dagger.Container:
+    ) -> Container:
         """Copy the Pixi binary into a container.
 
         Useful with a custom `base_container` that doesn't ship Pixi. Copies the
@@ -182,7 +188,7 @@ class PixiWorkspaceSource:
         image_ref_value = await self._resolved_image(pixi_version, image)
         with get_tracer().start_as_current_span("install pixi binary") as span:
             span.set_attribute("pixi.image", image_ref_value)
-            pixi_bin = dag.container().from_(image_ref_value).file(_PIXI_BIN)
+            pixi_bin = core().container().from_(image_ref_value).file(_PIXI_BIN)
             return await container.with_file(_PIXI_BIN, pixi_bin, permissions=0o755).sync()
 
     @function
@@ -205,7 +211,7 @@ class PixiWorkspaceSource:
         self,
         environment: EnvironmentName = "default",
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Container to install into. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -216,22 +222,17 @@ class PixiWorkspaceSource:
             str | None,
             Doc("Full Pixi image reference. Overrides `pixi_version`."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Install a Pixi environment from the committed lock file."""
         return await self.install_environments(
             environments=[environment],
             base_container=base_container,
             pixi_version=pixi_version,
             image=image,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
             auto_install_pixi=auto_install_pixi,
             prune_cache=prune_cache,
@@ -243,7 +244,7 @@ class PixiWorkspaceSource:
         self,
         environments: EnvironmentNames,
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Container to install into. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -254,15 +255,11 @@ class PixiWorkspaceSource:
             str | None,
             Doc("Full Pixi image reference. Overrides `pixi_version`."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Install selected Pixi environments into one container."""
         names = normalize_environments(environments)
         with get_tracer().start_as_current_span("pixi install") as span:
@@ -272,7 +269,6 @@ class PixiWorkspaceSource:
                 base_container=base_container,
                 pixi_version=pixi_version,
                 image=image,
-                dagger_codegen=dagger_codegen,
                 auto_install_pixi=auto_install_pixi,
             )
             for environment in names:
@@ -290,7 +286,7 @@ class PixiWorkspaceSource:
     async def install_all_environments(
         self,
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Container to install into. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -301,15 +297,11 @@ class PixiWorkspaceSource:
             str | None,
             Doc("Full Pixi image reference. Overrides `pixi_version`."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Install every Pixi environment declared by the lock file into one container."""
         with get_tracer().start_as_current_span("pixi install all") as span:
             span.set_attribute("workspace.path", self.path)
@@ -319,7 +311,6 @@ class PixiWorkspaceSource:
                 base_container=base_container,
                 pixi_version=pixi_version,
                 image=image,
-                dagger_codegen=dagger_codegen,
                 auto_install_pixi=auto_install_pixi,
             )
             ctr = await ctr.with_exec(args).sync()
@@ -332,7 +323,7 @@ class PixiWorkspaceSource:
         self,
         environment: EnvironmentName = "default",
         runtime_base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Runtime base container. Defaults to `ubuntu:noble`."),
         ] = None,
         runtime_image: Annotated[
@@ -340,7 +331,7 @@ class PixiWorkspaceSource:
             Doc("Runtime image used when `runtime_base_container` is not set."),
         ] = DEFAULT_RUNTIME_IMAGE,
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Builder container to install with Pixi. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -355,15 +346,11 @@ class PixiWorkspaceSource:
             RuntimeSourcePaths | None,
             Doc("Relative source paths or glob patterns to copy into the runtime image. Defaults to the full source."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Build a runtime container with one Pixi environment and no Pixi binary."""
         return await self.runtime_environments(
             environments=[environment],
@@ -374,7 +361,6 @@ class PixiWorkspaceSource:
             pixi_version=pixi_version,
             image=image,
             runtime_source_paths=runtime_source_paths,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
             auto_install_pixi=auto_install_pixi,
             prune_cache=prune_cache,
@@ -387,7 +373,7 @@ class PixiWorkspaceSource:
         environments: EnvironmentNames,
         entrypoint_environment: EnvironmentName = "default",
         runtime_base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Runtime base container. Defaults to `ubuntu:noble`."),
         ] = None,
         runtime_image: Annotated[
@@ -395,7 +381,7 @@ class PixiWorkspaceSource:
             Doc("Runtime image used when `runtime_base_container` is not set."),
         ] = DEFAULT_RUNTIME_IMAGE,
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Builder container to install with Pixi. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -410,15 +396,11 @@ class PixiWorkspaceSource:
             RuntimeSourcePaths | None,
             Doc("Relative source paths or glob patterns to copy into the runtime image. Defaults to the full source."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Build a runtime container with selected Pixi environments and no Pixi binary."""
         names = normalize_environments([entrypoint_environment, *environments])
         builder = await self.install_environments(
@@ -426,7 +408,6 @@ class PixiWorkspaceSource:
             base_container=base_container,
             pixi_version=pixi_version,
             image=image,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
             auto_install_pixi=auto_install_pixi,
             prune_cache=prune_cache,
@@ -439,7 +420,6 @@ class PixiWorkspaceSource:
             runtime_base_container=runtime_base_container,
             runtime_image=runtime_image,
             runtime_source_paths=runtime_source_paths,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
         )
 
@@ -448,7 +428,7 @@ class PixiWorkspaceSource:
         self,
         entrypoint_environment: EnvironmentName = "default",
         runtime_base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Runtime base container. Defaults to `ubuntu:noble`."),
         ] = None,
         runtime_image: Annotated[
@@ -456,7 +436,7 @@ class PixiWorkspaceSource:
             Doc("Runtime image used when `runtime_base_container` is not set."),
         ] = DEFAULT_RUNTIME_IMAGE,
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Builder container to install with Pixi. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -471,15 +451,11 @@ class PixiWorkspaceSource:
             RuntimeSourcePaths | None,
             Doc("Relative source paths or glob patterns to copy into the runtime image. Defaults to the full source."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Build a runtime container with every Pixi environment and no Pixi binary."""
         names = normalize_environments(await self.environments())
         if entrypoint_environment not in names:
@@ -489,7 +465,6 @@ class PixiWorkspaceSource:
             base_container=base_container,
             pixi_version=pixi_version,
             image=image,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
             auto_install_pixi=auto_install_pixi,
             prune_cache=prune_cache,
@@ -502,31 +477,31 @@ class PixiWorkspaceSource:
             runtime_base_container=runtime_base_container,
             runtime_image=runtime_image,
             runtime_source_paths=runtime_source_paths,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
         )
 
     async def _runtime_from_builder(
         self,
         *,
-        builder: dagger.Container,
+        builder: Container,
         environments: list[str],
         entrypoint_environment: str,
-        runtime_base_container: dagger.Container | None,
+        runtime_base_container: Container | None,
         runtime_image: str,
         runtime_source_paths: list[str] | None,
-        dagger_codegen: bool,
         lockfile_mode: str,
-    ) -> dagger.Container:
-        source = await self._source_with_codegen(dagger_codegen)
+    ) -> Container:
+        source = self.source
         workdir = self._workdir()
         source_paths = normalize_runtime_source_paths(runtime_source_paths)
         shell_hook = await builder.with_exec(
             build_pixi_shell_hook_args(entrypoint_environment, lockfile_mode, json=False, shell="bash")
         ).stdout()
-        runtime = runtime_base_container if runtime_base_container is not None else dag.container().from_(runtime_image)
+        runtime = runtime_base_container
+        if runtime is None:
+            runtime = core().container().from_(runtime_image)
         if source_paths == []:
-            runtime = runtime.with_directory("/work", dag.directory())
+            runtime = runtime.with_directory("/work", core().directory())
         else:
             runtime = runtime.with_directory("/work", source, include=source_paths)
         runtime = (
@@ -538,6 +513,7 @@ class PixiWorkspaceSource:
             runtime = runtime.with_directory(self._env_dir(environment), builder.directory(self._env_dir(environment)))
         return await runtime.sync()
 
+    @check
     @function
     async def locked(
         self,
@@ -558,7 +534,7 @@ class PixiWorkspaceSource:
             workdir = "/work" if self.path == "." else posixpath.join("/work", self.path)
             args = build_pixi_lock_check_args()
             span.set_attribute("pixi.lock_args", args)
-            ctr = await self._with_cache(dag.container().from_(image_ref_value))
+            ctr = await self._with_cache(core().container().from_(image_ref_value))
             await (
                 ctr.with_directory("/work", source)
                 .with_workdir(workdir)
@@ -573,7 +549,7 @@ class PixiWorkspaceSource:
         args: PixiCommand,
         environment: EnvironmentName = "default",
         base_container: Annotated[
-            dagger.Container | None,
+            Container | None,
             Doc("Container to run in. Defaults to a Pixi image pinned to this workspace."),
         ] = None,
         pixi_version: Annotated[
@@ -584,22 +560,17 @@ class PixiWorkspaceSource:
             str | None,
             Doc("Full Pixi image reference. Overrides `pixi_version`."),
         ] = None,
-        dagger_codegen: Annotated[
-            bool,
-            Doc("Run Dagger codegen and overlay sdk/ when the workspace is a Dagger module."),
-        ] = True,
         lockfile_mode: LockfileMode = "locked",
         auto_install_pixi: AutoInstallPixi = True,
         prune_cache: PruneCache = True,
         max_cache_size: MaxCacheSize = 100,
-    ) -> dagger.Container:
+    ) -> Container:
         """Install the environment and run a command through `pixi run`."""
         ctr = await self.install(
             environment=environment,
             base_container=base_container,
             pixi_version=pixi_version,
             image=image,
-            dagger_codegen=dagger_codegen,
             lockfile_mode=lockfile_mode,
             auto_install_pixi=auto_install_pixi,
             prune_cache=prune_cache,
@@ -630,7 +601,8 @@ class PixiWorkspaceSource:
         workdir = "/work" if self.path == "." else posixpath.join("/work", self.path)
         args = build_pixi_shell_hook_args(environment, lockfile_mode, json=json)
         return await (
-            dag.container()
+            core()
+            .container()
             .from_(image_ref_value)
             .with_directory("/work", self.source)
             .with_workdir(workdir)

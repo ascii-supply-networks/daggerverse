@@ -1,22 +1,22 @@
 [project]
 name = "pixi"
-version = "0.1.0"
+version = "0.2.0"
 description = "Dagger module for Pixi workspaces"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.13"
 dependencies = [
-    "anyio",
     "dagger-io",
-    "opentelemetry-api",
+    "dagger-clients-core",
     "packaging>=26.2",
 ]
 
 # Map distributions to the import packages they ship, so deptry doesn't flag
-# those imports as missing/unused.
+# those imports as missing/unused: `dagger-io` ships `dagger`, and the
+# generated `dagger-clients-*` distributions ship the `dagger_clients` namespace.
 [tool.deptry.package_module_name_map]
 dagger-io = "dagger"
-opentelemetry-api = "opentelemetry"
+dagger-clients-core = "dagger_clients"
 
 [build-system]
 requires = ["hatchling"]
@@ -33,10 +33,21 @@ pytest = ">=9.1.1,<10"
 
 [tool.pixi.pypi-dependencies]
 pixi = { path = ".", editable = true }
-dagger-io = ">=0.21.11,<0.22"
+# The SDK and core client `dagger generate` vendors for Dagger 1.0.
+dagger-io = { path = "sdk", editable = true }
+dagger-clients-core = { path = "clients/core", editable = true }
 packaging = ">=26.2"
 ruff = ">=0.17.2,<0.18"
+# Safe floor for the vendored Dagger SDK's transitive dependency (CVE-2026-126360).
+opentelemetry-api = ">=1.45.2"
 
 [tool.pixi.tasks]
 test = "python -m pytest -q"
 lint = "ruff check ."
+
+[tool.uv.workspace]
+members = ["sdk", "clients/core"]
+
+[tool.uv.sources]
+dagger-io = { workspace = true }
+dagger-clients-core = { workspace = true }
