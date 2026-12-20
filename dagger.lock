@@ -10,3 +10,4 @@
 ["","oci-sha",["ghcr.io/astral-sh/uv:python3.14-alpine"],"sha256:1c27a79f3dc2ff69be3df0ebc56ece6a417f6ff4b8af0235af081761a7015cd6"]
 ["","oci-sha",["ghcr.io/prefix-dev/pixi:0.70.0"],"sha256:5008bb5d7c468477331acc5b844211dbb13f21dcfdb510e0e9fc49138bfc6b6b"]
 ["","oci-sha",["ghcr.io/prefix-dev/pixi:0.83.0"],"sha256:3dce86c6e87371c58035aa41b09f2b56ca8f011722320551e0c2bfc1c59da5fb"]
+["","oci-sha",["ghcr.io/prefix-dev/pixi:0.87.0"],"sha256:956c5b3640095935cec2f98e61decd53d2609dadda284e02b8d298e4ab53d4ab"]

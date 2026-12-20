@@ -57,7 +57,7 @@ def _base() -> Container:
     return (
         core()
         .container()
-        .from_("ghcr.io/prefix-dev/pixi:0.83.0")
+        .from_("ghcr.io/prefix-dev/pixi:0.87.0")
         .with_workdir("/workspace")
         .with_env_variable("PIXI_CACHE_DIR", "/mnt/cache/pixi")
         .with_mounted_cache("/mnt/cache/pixi", core().cache_volume("pixi-cache"))
