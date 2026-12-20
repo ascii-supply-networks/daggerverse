@@ -2,12 +2,14 @@
   "upstream": {
     "repository": "typesafe-ai/daggerverse",
     "branch": "main",
-    "base_commit": "77e6c9f779968f1d4cfacbc46061f054750a9cc8",
-    "base_note": "fix(ruff): fail fix() on ruff errors (#114); earlier commits ported or skipped as uv/ruff-specific. Dagger 1.0 beta / Workspace API (#116 onward) not ported yet."
+    "base_commit": "c767598f396c3ab3ccd59a1ee85a84da9c88b2f8",
+    "base_note": "chore(dagger): bump to v1.0.0-beta.33 (#271). Ported: Dagger 1.0 beta, Workspace API, collections and per-workspace checks, vendored SDK/clients, input selection, docs deploy split, tag-based publishing. Skipped as uv/Go/Dang-specific: build backends, audit generator, pip_venv, bytecode, pyproject/pyrefly/ty/tach/zensical modules, Dependabot auto-merge and regenerate workflows."
   },
   "tracking_issue": {
     "title": "Review upstream typesafe-ai/daggerverse updates",
-    "labels": ["upstream-sync"],
+    "labels": [
+      "upstream-sync"
+    ],
     "label_color": "5319e7"
   },
   "relevance": {
@@ -43,6 +45,18 @@
       {
         "pattern": "*dagger.json",
         "reason": "Dagger module metadata may need porting"
+      },
+      {
+        "pattern": "dagger.toml",
+        "reason": "Dagger 1.0 workspace config, SDK pins and module settings may need porting"
+      },
+      {
+        "pattern": "*dagger-module.toml",
+        "reason": "Dagger 1.0 module metadata may need porting"
+      },
+      {
+        "pattern": ".dagger/src/**",
+        "reason": "repo checks may show new testing patterns worth porting"
       }
     ],
     "message_keywords": [

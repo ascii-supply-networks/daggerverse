@@ -2,11 +2,25 @@
 name = "ascii-daggerverse"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = ["dagger-io"]
+dependencies = ["dagger-io", "anyio", "dagger-clients-core", "dagger-clients-pixi"]
+
+# The SDK and clients `dagger generate` vendors aren't this project's code.
+[tool.deptry]
+extend_exclude = [".*/sdk/", ".*/clients/"]
 
 [tool.deptry.package_module_name_map]
 dagger-io = "dagger"
+dagger-clients-core = "dagger_clients"
+dagger-clients-pixi = "dagger_clients"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv.workspace]
+members = ["sdk", "clients/core", "clients/pixi"]
+
+[tool.uv.sources]
+dagger-io = { workspace = true }
+dagger-clients-core = { workspace = true }
+dagger-clients-pixi = { workspace = true }

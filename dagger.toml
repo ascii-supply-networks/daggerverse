@@ -1,0 +1,32 @@
+[modules.ascii-daggerverse]
+source = ".dagger"
+main = true
+
+[modules.pixi]
+source = "pixi"
+
+# Test fixtures under pixi/tests/_packages are deliberately minimal or broken;
+# the .dagger checks exercise them directly.
+[modules.pixi.settings]
+exclude = ["**/tests/_packages/**"]
+
+[modules.python-sdk]
+source = "github.com/dagger/python-sdk@970e37261cab8a67f9640dfe19f4a6a7f027b76c"
+
+[sdks.python]
+module = "python-sdk"
+
+[sdks.python.scopes.pixi]
+is-module = true
+
+[sdks.python.scopes.pixi.settings]
+targetVersion = "v1.0.0-beta.32"
+generateLibraries = true
+
+[sdks.python.scopes.".dagger"]
+is-module = true
+clients = ["./pixi"]
+
+[sdks.python.scopes.".dagger".settings]
+targetVersion = "v1.0.0-beta.32"
+generateLibraries = true

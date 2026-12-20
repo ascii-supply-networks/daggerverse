@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pixi.utils import needs_dagger_codegen, parse_environments, parse_requires_pixi
+from pixi.utils import local_path_dependencies, parse_environments, parse_requires_pixi
 
 FIXTURES = Path(__file__).parent / "_packages"
 
@@ -22,6 +22,6 @@ def test_pyproject_fixture_manifest() -> None:
     assert parse_environments(content, "pyproject.toml") == ["default", "docs"]
 
 
-def test_dagger_module_fixture_uses_pypi_dagger_io() -> None:
-    content = (FIXTURES / "dagger-module" / "pyproject.toml").read_text(encoding="utf-8")
-    assert not needs_dagger_codegen(content, "pyproject.toml")
+def test_pyproject_fixture_has_no_outside_path_dependencies() -> None:
+    content = (FIXTURES / "pyproject" / "pyproject.toml").read_text(encoding="utf-8")
+    assert local_path_dependencies(content, "pyproject.toml", "pixi/tests/_packages/pyproject") == []

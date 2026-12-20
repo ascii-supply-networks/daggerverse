@@ -98,27 +98,66 @@ def parse_requires_pixi(content: str, manifest_name: str) -> str | None:
     return None
 
 
-def _is_local_sdk_source(spec: object) -> bool:
-    if not isinstance(spec, dict):
-        return False
-    path = spec.get("path")
-    return isinstance(path, str) and path.strip().removeprefix("./").rstrip("/") == "sdk"
+def _dependency_paths(tables: object) -> list[str]:
+    """`path` values of the dependency specs in a manifest table and its nested tables.
+
+    Walks every `*dependencies` table at any depth (top level, `feature.*`,
+    `target.*`, `package.*`), plus `package.build.source`.
+    """
+    found: list[str] = []
+    if not isinstance(tables, dict):
+        return found
+    for key, value in tables.items():
+        if not isinstance(value, dict):
+            continue
+        if key.endswith("dependencies"):
+            found.extend(
+                spec["path"] for spec in value.values() if isinstance(spec, dict) and isinstance(spec.get("path"), str)
+            )
+        elif key == "source" and isinstance(value.get("path"), str):
+            found.append(value["path"])
+        else:
+            found.extend(_dependency_paths(value))
+    return found
 
 
-def needs_dagger_codegen(content: str, manifest_name: str) -> bool:
-    """Whether a Pixi manifest sources `dagger-io` from a local `sdk` directory.
+def local_path_dependencies(content: str, manifest_name: str, workspace: str = ".") -> list[str]:
+    """Workspace-root-relative directories the manifest's local path dependencies live in.
 
-    Checks the workspace-level and every feature's `pypi-dependencies`. A
-    `dagger-io` installed from PyPI does not need the generated SDK overlay.
+    Paths that point at the workspace itself, inside it, or outside the Dagger
+    workspace root are left out: the first two are already part of the
+    workspace's input, and the last can't be loaded.
     """
     manifest = parse_manifest(content, manifest_name)
-    tables = [manifest.get("pypi-dependencies", {})]
-    features = manifest.get("feature", {})
-    if isinstance(features, dict):
-        tables.extend(
-            feature.get("pypi-dependencies", {}) for feature in features.values() if isinstance(feature, dict)
-        )
-    return any(isinstance(table, dict) and _is_local_sdk_source(table.get("dagger-io")) for table in tables)
+    root = PurePosixPath(posixpath.normpath(workspace))
+    found: set[str] = set()
+    for raw in _dependency_paths(manifest):
+        value = raw.strip().removeprefix("file://")
+        if not value or value.startswith("/"):
+            continue
+        resolved = posixpath.normpath(posixpath.join(workspace, value))
+        if resolved == ".." or resolved.startswith("../"):
+            continue
+        target = PurePosixPath(resolved)
+        if root == PurePosixPath(".") or target == root or root in target.parents:
+            continue
+        found.add(resolved)
+    return sorted(found)
+
+
+def workspace_include(workspace: str, path_dependencies: list[str], extra: list[str] | None = None) -> list[str]:
+    """Glob patterns loading a workspace's files: its own tree, its path dependencies, and `extra`."""
+    roots = [workspace, *path_dependencies]
+    patterns = ["**" if root == "." else f"{root}/**" for root in roots]
+    for pattern in extra or []:
+        if pattern not in patterns:
+            patterns.append(pattern)
+    return patterns
+
+
+def root_relative(cwd: str, path: str) -> str:
+    """A workspace-root-relative path for `path`, which is relative to the workspace `cwd`."""
+    return posixpath.normpath(posixpath.join(cwd.lstrip("/"), path))
 
 
 def parse_environments(content: str, manifest_name: str) -> list[str]:

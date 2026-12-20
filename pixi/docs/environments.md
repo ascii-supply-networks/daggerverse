@@ -50,7 +50,7 @@ In this example:
 === "Python SDK"
 
     ```python
-    names = await dag.pixi(source=src).environments()
+    names = await pixi(ws).environments()
     ```
 
 For a nested workspace, pass `path`:
@@ -75,7 +75,7 @@ Several environments can live in the same returned container:
 === "Python SDK"
 
     ```python
-    ctr = await dag.pixi(source=src).install_environments(
+    ctr = pixi(ws).install_environments(
         environments=["default", "docs", "model"],
     )
     ```
@@ -89,7 +89,7 @@ A runtime image may carry several Pixi environments, but its entrypoint activate
 one of them.
 
 ```python
-runtime = await dag.pixi(source=src).runtime_environments(
+runtime = pixi(ws).runtime_environments(
     environments=["default", "docs", "model"],
     entrypoint_environment="model",
 )

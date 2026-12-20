@@ -12,14 +12,16 @@ from pixi.utils import (
     build_pixi_shell_hook_args,
     image_ref,
     is_excluded,
+    local_path_dependencies,
     lockfile_mode_arg,
-    needs_dagger_codegen,
     normalize_environments,
     normalize_runtime_source_paths,
     parse_environments,
     parse_requires_pixi,
     pinned_image,
     resolve_specifier,
+    root_relative,
+    workspace_include,
     workspace_path,
 )
 
@@ -57,27 +59,67 @@ def test_default_image_is_pinned_in_dockerfile() -> None:
     assert _DEFAULT_VERSION != "latest"
 
 
-def test_needs_dagger_codegen_for_local_sdk_source() -> None:
+def test_root_relative() -> None:
+    assert root_relative("/", ".") == "."
+    assert root_relative("/", "a/b") == "a/b"
+    assert root_relative("/pixi", ".") == "pixi"
+    assert root_relative("/pixi", "../docs") == "docs"
+
+
+def test_local_path_dependencies_walks_every_dependency_table() -> None:
+    content = """
+[pypi-dependencies]
+lib = { path = "../libs/lib", editable = true }
+remote = ">=1"
+
+[dependencies]
+conda-pkg = { path = "../recipes/pkg" }
+
+[feature.dev.pypi-dependencies]
+tool = { path = "../tools/tool" }
+
+[target.linux-64.dependencies]
+native = { path = "../native" }
+
+[package.build.source]
+path = "../src-tree"
+"""
+    assert local_path_dependencies(content, "pixi.toml", "apps/app") == [
+        "apps/libs/lib",
+        "apps/native",
+        "apps/recipes/pkg",
+        "apps/src-tree",
+        "apps/tools/tool",
+    ]
+
+
+def test_local_path_dependencies_from_pyproject() -> None:
     content = """
 [tool.pixi.pypi-dependencies]
-dagger-io = { path = "sdk", editable = true }
+app = { path = ".", editable = true }
+shared = { path = "../shared", editable = true }
 """
-    assert needs_dagger_codegen(content, "pyproject.toml")
-    assert needs_dagger_codegen('[pypi-dependencies]\ndagger-io = { path = "./sdk/" }\n', "pixi.toml")
+    assert local_path_dependencies(content, "pyproject.toml", "app") == ["shared"]
 
 
-def test_needs_dagger_codegen_checks_features() -> None:
+def test_local_path_dependencies_skips_inner_outside_and_absolute_paths() -> None:
     content = """
-[feature.dagger.pypi-dependencies]
-dagger-io = { path = "sdk" }
+[pypi-dependencies]
+inner = { path = "./packages/inner" }
+outside = { path = "../../elsewhere" }
+absolute = { path = "/opt/pkg" }
 """
-    assert needs_dagger_codegen(content, "pixi.toml")
+    assert local_path_dependencies(content, "pixi.toml", "app") == []
+    assert local_path_dependencies(content, "pixi.toml", ".") == []
 
 
-def test_needs_dagger_codegen_skips_pypi_dagger_io() -> None:
-    assert not needs_dagger_codegen('[pypi-dependencies]\ndagger-io = ">=0.21"\n', "pixi.toml")
-    assert not needs_dagger_codegen('[pypi-dependencies]\ndagger-io = { path = "vendor/sdk" }\n', "pixi.toml")
-    assert not needs_dagger_codegen("[workspace]\n", "pixi.toml")
+def test_workspace_include() -> None:
+    assert workspace_include(".", []) == ["**"]
+    assert workspace_include("apps/app", ["libs/lib"], ["shared/*.toml", "libs/lib/**"]) == [
+        "apps/app/**",
+        "libs/lib/**",
+        "shared/*.toml",
+    ]
 
 
 def test_build_cache_prune_script_is_size_gated() -> None:

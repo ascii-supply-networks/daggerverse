@@ -1,0 +1,5 @@
+name = "pixi"
+
+[entrypoint]
+kind = "dang"
+source = "./sdk/entrypoint"

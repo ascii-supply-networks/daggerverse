@@ -10,9 +10,13 @@ dependencies = []
 [tool.ruff]
 line-length = 120
 target-version = "py313"
+# Apply `exclude` to paths passed explicitly too (e.g. by prek), so the generated
+# SDK and clients are never rewritten.
+force-exclude = true
 exclude = [
     ".dagger/sdk",
     ".pixi",
+    "clients",
     ".venv",
     "build",
     "dist",
@@ -43,10 +47,15 @@ packaging = ">=26.3,<27"
 pyyaml = ">=6.0.3,<7"
 
 [tool.pixi.pypi-dependencies]
-dagger-io = ">=0.21.11,<0.22"
+# The SDK and clients `dagger generate` vendors into .dagger for Dagger 1.0.
+dagger-io = { path = ".dagger/sdk", editable = true }
+dagger-clients-core = { path = ".dagger/clients/core", editable = true }
+dagger-clients-pixi = { path = ".dagger/clients/pixi", editable = true }
 zensical = ">=0.0.72,<0.0.73"
 ruff = ">=0.17.2,<0.18"
 msgpack = ">=1.2.3,<2"
+# Safe floor for the vendored Dagger SDK's transitive dependency (CVE-2026-126360).
+opentelemetry-api = ">=1.45.2"
 
 [tool.pixi.feature.secops-audit.dependencies]
 python = ">=3.13,<3.15"
@@ -86,6 +95,6 @@ pre-commit-run = "pixi run -e pre-commit --frozen prek"
 pre-commit-run-all = "pixi run -e pre-commit --frozen prek run --all-files"
 pin-actions = "pixi run -e pre-commit --frozen pinact run --fix=false --no-api"
 audit-github-actions = "pixi run -e pre-commit --frozen zizmor --offline .github"
-deptry-pixi = "pixi run -e pre-commit --frozen deptry --config pixi/pyproject.toml --extend-exclude sdk pixi/src"
-deptry-dagger = "pixi run -e pre-commit --frozen deptry --config .dagger/pyproject.toml --known-first-party ascii_daggerverse --extend-exclude sdk .dagger"
+deptry-pixi = "pixi run -e pre-commit --frozen deptry --config pixi/pyproject.toml pixi/src"
+deptry-dagger = "pixi run -e pre-commit --frozen deptry --config .dagger/pyproject.toml --known-first-party ascii_daggerverse .dagger"
 check-deps = { depends-on = ["deptry-pixi", "deptry-dagger"] }
