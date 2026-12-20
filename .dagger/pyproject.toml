@@ -4,6 +4,10 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = ["dagger-io", "anyio", "dagger-clients-core", "dagger-clients-pixi"]
 
+# The SDK and clients `dagger generate` vendors aren't this project's code.
+[tool.deptry]
+extend_exclude = [".*/sdk/", ".*/clients/"]
+
 [tool.deptry.package_module_name_map]
 dagger-io = "dagger"
 dagger-clients-core = "dagger_clients"

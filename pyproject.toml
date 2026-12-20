@@ -95,6 +95,6 @@ pre-commit-run = "pixi run -e pre-commit --frozen prek"
 pre-commit-run-all = "pixi run -e pre-commit --frozen prek run --all-files"
 pin-actions = "pixi run -e pre-commit --frozen pinact run --fix=false --no-api"
 audit-github-actions = "pixi run -e pre-commit --frozen zizmor --offline .github"
-deptry-pixi = "pixi run -e pre-commit --frozen deptry --config pixi/pyproject.toml --extend-exclude '.*/sdk/' --extend-exclude '.*/clients/' pixi/src"
-deptry-dagger = "pixi run -e pre-commit --frozen deptry --config .dagger/pyproject.toml --known-first-party ascii_daggerverse --extend-exclude '.*/sdk/' --extend-exclude '.*/clients/' .dagger"
+deptry-pixi = "pixi run -e pre-commit --frozen deptry --config pixi/pyproject.toml pixi/src"
+deptry-dagger = "pixi run -e pre-commit --frozen deptry --config .dagger/pyproject.toml --known-first-party ascii_daggerverse .dagger"
 check-deps = { depends-on = ["deptry-pixi", "deptry-dagger"] }
